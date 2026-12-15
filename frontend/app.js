@@ -5,6 +5,14 @@ const state = {
   secondsLeft: 0
 };
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 // Tab navigation
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -22,11 +30,14 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
   });
 });
 
+let alertTimer = null;
 function showAlert(msg, isError = false) {
   const box = document.getElementById('alert-box');
   box.textContent = msg;
   box.className = isError ? 'alert error' : 'alert';
-  setTimeout(() => box.classList.add('hidden'), 4000);
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(() => box.classList.add('hidden'), 4000);
 }
 
 async function loadExams() {
@@ -35,30 +46,49 @@ async function loadExams() {
   const select = document.getElementById('exam-select');
   const topperFilter = document.getElementById('topper-exam-filter');
 
-  select.innerHTML = exams.map(e =>
-    `<option value="${e.id}">${e.title} (${e.questionCount} Qs, ${e.durationMinutes} min)</option>`
-  ).join('');
+  if (!exams.length) {
+    select.innerHTML = `<option value="">No exams available</option>`;
+  } else {
+    select.innerHTML = exams.map(e =>
+      `<option value="${e.id}">${escapeHtml(e.title)} (${e.questionCount} Qs, ${e.durationMinutes} min)</option>`
+    ).join('');
+  }
 
   topperFilter.innerHTML = `<option value="0">All Exams</option>` + exams.map(e =>
-    `<option value="${e.id}">${e.title}</option>`
+    `<option value="${e.id}">${escapeHtml(e.title)}</option>`
   ).join('');
 }
 
 async function loadQuestions() {
   const res = await fetch('/api/questions');
   const questions = await res.json();
-  document.getElementById('question-table-body').innerHTML = questions.map(q =>
-    `<tr><td>${q.id}</td><td>${q.subject}</td><td>${q.prompt}</td><td><strong>${q.correctOption}</strong></td></tr>`
+  const tbody = document.getElementById('question-table-body');
+  if (!questions.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">No questions saved yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = questions.map(q =>
+    `<tr>
+      <td>${q.id}</td>
+      <td><span class="badge">${escapeHtml(q.subject)}</span></td>
+      <td>${escapeHtml(q.prompt)}</td>
+      <td><strong>${escapeHtml(q.correctOption)}</strong></td>
+    </tr>`
   ).join('');
 }
 
 async function loadQuestionsForChecklist() {
   const res = await fetch('/api/questions');
   const questions = await res.json();
-  document.getElementById('exam-question-checklist').innerHTML = questions.map(q =>
+  const box = document.getElementById('exam-question-checklist');
+  if (!questions.length) {
+    box.innerHTML = `<p class="empty-cell">No questions available. Add questions in the Question Bank tab first.</p>`;
+    return;
+  }
+  box.innerHTML = questions.map(q =>
     `<label class="option-label">
       <input type="checkbox" name="exam-q" value="${q.id}">
-      <span><strong>[${q.subject}]</strong> ${q.prompt}</span>
+      <span><strong>[${escapeHtml(q.subject)}]</strong> ${escapeHtml(q.prompt)}</span>
     </label>`
   ).join('');
 }
@@ -145,11 +175,11 @@ document.getElementById('start-exam-btn').addEventListener('click', async () => 
   const letters = ['A', 'B', 'C', 'D'];
   document.getElementById('questions-container').innerHTML = data.questions.map((q, idx) =>
     `<div class="question-box" data-qid="${q.id}">
-      <div><strong>Q${idx + 1}.</strong> ${q.prompt}</div>
+      <div class="question-title"><strong>Q${idx + 1}.</strong> ${escapeHtml(q.prompt)}</div>
       ${q.options.map((opt, i) => `
         <label class="option-label">
           <input type="radio" name="q_${q.id}" value="${letters[i]}">
-          <span><strong>${letters[i]}.</strong> ${opt}</span>
+          <span><strong>${letters[i]}.</strong> ${escapeHtml(opt)}</span>
         </label>
       `).join('')}
     </div>`
@@ -210,13 +240,14 @@ async function submitExam(autoSubmit) {
 
   document.getElementById('exam-runner').classList.add('hidden');
   document.getElementById('exam-result').classList.remove('hidden');
-  document.getElementById('res-score').textContent = `${data.score} / ${data.total}`;
+  const pct = data.total > 0 ? Math.round((data.score / data.total) * 100) : 0;
+  document.getElementById('res-score').textContent = `${data.score} / ${data.total} (${pct}%)`;
   document.getElementById('res-time').textContent = `${data.timeTakenSec}s`;
 
   document.getElementById('result-breakdown').innerHTML = data.breakdown.map((b, i) =>
     `<div class="review-item ${b.correct ? 'correct' : 'wrong'}">
-      <div><strong>Q${i + 1}.</strong> ${b.prompt}</div>
-      <div>Your Answer: <strong>${b.selectedOption || 'Not Answered'}</strong> | Correct Answer: <strong>${b.correctOption}</strong></div>
+      <div><strong>Q${i + 1}.</strong> ${escapeHtml(b.prompt)}</div>
+      <div>Your Answer: <strong>${escapeHtml(b.selectedOption || 'Not Answered')}</strong> | Correct Answer: <strong>${escapeHtml(b.correctOption)}</strong></div>
     </div>`
   ).join('');
 }
@@ -230,8 +261,20 @@ async function loadToppers() {
   const examId = document.getElementById('topper-exam-filter').value || 0;
   const res = await fetch(`/api/toppers?examId=${examId}`);
   const rows = await res.json();
-  document.getElementById('toppers-body').innerHTML = rows.map((r, i) =>
-    `<tr><td>#${i + 1}</td><td>${r.studentName}</td><td>${r.studentRoll}</td><td>${r.examTitle}</td><td><strong>${r.score}/${r.total}</strong></td><td>${r.timeTakenSec}s</td></tr>`
+  const tbody = document.getElementById('toppers-body');
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No attempts recorded yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map((r, i) =>
+    `<tr>
+      <td><span class="badge">#${i + 1}</span></td>
+      <td>${escapeHtml(r.studentName)}</td>
+      <td>${escapeHtml(r.studentRoll)}</td>
+      <td>${escapeHtml(r.examTitle)}</td>
+      <td><strong>${r.score}/${r.total}</strong></td>
+      <td>${r.timeTakenSec}s</td>
+    </tr>`
   ).join('');
 }
 
@@ -239,8 +282,21 @@ async function loadHistory() {
   const roll = encodeURIComponent(document.getElementById('history-roll-filter').value.trim());
   const res = await fetch(`/api/history?roll=${roll}`);
   const rows = await res.json();
-  document.getElementById('history-body').innerHTML = rows.map(r =>
-    `<tr><td>${r.id}</td><td>${r.studentName}</td><td>${r.studentRoll}</td><td>${r.examTitle}</td><td>${r.score}/${r.total}</td><td>${r.timeTakenSec}s</td><td>${r.submittedAt}</td></tr>`
+  const tbody = document.getElementById('history-body');
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No matching examination history found.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(r =>
+    `<tr>
+      <td>${r.id}</td>
+      <td>${escapeHtml(r.studentName)}</td>
+      <td>${escapeHtml(r.studentRoll)}</td>
+      <td>${escapeHtml(r.examTitle)}</td>
+      <td><strong>${r.score}/${r.total}</strong></td>
+      <td>${r.timeTakenSec}s</td>
+      <td>${escapeHtml(r.submittedAt)}</td>
+    </tr>`
   ).join('');
 }
 
