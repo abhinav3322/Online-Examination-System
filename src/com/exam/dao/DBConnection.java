@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 
+
 public class DBConnection {
     private static final String DB_URL =
             "jdbc:mysql://localhost:3306/online_exam_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
