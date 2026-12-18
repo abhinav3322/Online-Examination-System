@@ -2,7 +2,8 @@ const state = {
   sessionId: null,
   examId: null,
   timerInterval: null,
-  secondsLeft: 0
+  secondsLeft: 0,
+  totalQuestions: 0
 };
 
 function escapeHtml(value) {
@@ -77,12 +78,19 @@ async function loadQuestions() {
   ).join('');
 }
 
+function updateSelectedQuestionCount() {
+  const count = document.querySelectorAll('input[name="exam-q"]:checked').length;
+  const label = document.getElementById('selected-q-count');
+  if (label) label.textContent = `${count} Selected`;
+}
+
 async function loadQuestionsForChecklist() {
   const res = await fetch('/api/questions');
   const questions = await res.json();
   const box = document.getElementById('exam-question-checklist');
   if (!questions.length) {
     box.innerHTML = `<p class="empty-cell">No questions available. Add questions in the Question Bank tab first.</p>`;
+    updateSelectedQuestionCount();
     return;
   }
   box.innerHTML = questions.map(q =>
@@ -91,6 +99,10 @@ async function loadQuestionsForChecklist() {
       <span><strong>[${escapeHtml(q.subject)}]</strong> ${escapeHtml(q.prompt)}</span>
     </label>`
   ).join('');
+  box.querySelectorAll('input[name="exam-q"]').forEach(cb => {
+    cb.addEventListener('change', updateSelectedQuestionCount);
+  });
+  updateSelectedQuestionCount();
 }
 
 // Add Question
@@ -138,11 +150,21 @@ document.getElementById('exam-form').addEventListener('submit', async (e) => {
   if (data.success) {
     showAlert('Exam created!');
     e.target.reset();
+    updateSelectedQuestionCount();
     loadExams();
   } else {
     showAlert(data.message || 'Failed to create exam', true);
   }
 });
+
+function updateAnsweredProgress() {
+  const answered = document.querySelectorAll('#questions-container input[type="radio"]:checked').length;
+  const total = state.totalQuestions;
+  const pill = document.getElementById('answered-progress');
+  const fill = document.getElementById('progress-fill');
+  if (pill) pill.textContent = `${answered} / ${total} Answered`;
+  if (fill) fill.style.width = total > 0 ? `${Math.round((answered / total) * 100)}%` : '0%';
+}
 
 // Start Timed Exam
 document.getElementById('start-exam-btn').addEventListener('click', async () => {
@@ -168,22 +190,30 @@ document.getElementById('start-exam-btn').addEventListener('click', async () => 
   state.sessionId = data.sessionId;
   state.examId = examId;
   state.secondsLeft = data.durationSeconds;
+  state.totalQuestions = data.questions.length;
 
   document.getElementById('active-exam-title').textContent = data.examTitle;
   document.getElementById('active-student-label').textContent = `${name} (${roll})`;
 
   const letters = ['A', 'B', 'C', 'D'];
-  document.getElementById('questions-container').innerHTML = data.questions.map((q, idx) =>
+  const container = document.getElementById('questions-container');
+  container.innerHTML = data.questions.map((q, idx) =>
     `<div class="question-box" data-qid="${q.id}">
       <div class="question-title"><strong>Q${idx + 1}.</strong> ${escapeHtml(q.prompt)}</div>
       ${q.options.map((opt, i) => `
         <label class="option-label">
           <input type="radio" name="q_${q.id}" value="${letters[i]}">
-          <span><strong>${letters[i]}.</strong> ${escapeHtml(opt)}</span>
+          <span class="opt-key">${letters[i]}</span>
+          <span>${escapeHtml(opt)}</span>
         </label>
       `).join('')}
     </div>`
   ).join('');
+
+  container.querySelectorAll('input[type="radio"]').forEach(radio => {
+    radio.addEventListener('change', updateAnsweredProgress);
+  });
+  updateAnsweredProgress();
 
   document.getElementById('exam-setup').classList.add('hidden');
   document.getElementById('exam-result').classList.add('hidden');
@@ -202,9 +232,12 @@ document.getElementById('start-exam-btn').addEventListener('click', async () => 
 });
 
 function updateTimerDisplay() {
-  const mins = String(Math.floor(Math.max(0, state.secondsLeft) / 60)).padStart(2, '0');
-  const secs = String(Math.max(0, state.secondsLeft) % 60).padStart(2, '0');
+  const safeSec = Math.max(0, state.secondsLeft);
+  const mins = String(Math.floor(safeSec / 60)).padStart(2, '0');
+  const secs = String(safeSec % 60).padStart(2, '0');
   document.getElementById('timer-display').textContent = `${mins}:${secs}`;
+  const badge = document.getElementById('timer-badge');
+  if (badge) badge.classList.toggle('warning', safeSec > 0 && safeSec <= 60);
 }
 
 document.getElementById('submit-exam-btn').addEventListener('click', () => submitExam(false));
@@ -241,13 +274,17 @@ async function submitExam(autoSubmit) {
   document.getElementById('exam-runner').classList.add('hidden');
   document.getElementById('exam-result').classList.remove('hidden');
   const pct = data.total > 0 ? Math.round((data.score / data.total) * 100) : 0;
-  document.getElementById('res-score').textContent = `${data.score} / ${data.total} (${pct}%)`;
+  document.getElementById('res-score').textContent = `${data.score} / ${data.total}`;
+  document.getElementById('res-accuracy').textContent = `${pct}%`;
   document.getElementById('res-time').textContent = `${data.timeTakenSec}s`;
 
   document.getElementById('result-breakdown').innerHTML = data.breakdown.map((b, i) =>
     `<div class="review-item ${b.correct ? 'correct' : 'wrong'}">
-      <div><strong>Q${i + 1}.</strong> ${escapeHtml(b.prompt)}</div>
-      <div>Your Answer: <strong>${escapeHtml(b.selectedOption || 'Not Answered')}</strong> | Correct Answer: <strong>${escapeHtml(b.correctOption)}</strong></div>
+      <div class="review-top">
+        <div><strong>Q${i + 1}.</strong> ${escapeHtml(b.prompt)}</div>
+        <span class="status-pill ${b.correct ? 'correct' : 'wrong'}">${b.correct ? 'Correct' : 'Incorrect'}</span>
+      </div>
+      <div class="review-meta">Your Answer: <strong>${escapeHtml(b.selectedOption || 'Not Answered')}</strong> | Correct Answer: <strong>${escapeHtml(b.correctOption)}</strong></div>
     </div>`
   ).join('');
 }
@@ -266,16 +303,17 @@ async function loadToppers() {
     tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No attempts recorded yet.</td></tr>`;
     return;
   }
-  tbody.innerHTML = rows.map((r, i) =>
-    `<tr>
-      <td><span class="badge">#${i + 1}</span></td>
+  tbody.innerHTML = rows.map((r, i) => {
+    const rankClass = i < 3 ? ` rank-${i + 1}` : '';
+    return `<tr>
+      <td><span class="badge${rankClass}">#${i + 1}</span></td>
       <td>${escapeHtml(r.studentName)}</td>
       <td>${escapeHtml(r.studentRoll)}</td>
       <td>${escapeHtml(r.examTitle)}</td>
       <td><strong>${r.score}/${r.total}</strong></td>
       <td>${r.timeTakenSec}s</td>
-    </tr>`
-  ).join('');
+    </tr>`;
+  }).join('');
 }
 
 async function loadHistory() {
